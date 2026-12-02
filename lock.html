@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Digital Garden</title>
+<meta name="color-scheme" content="light dark">
+<style>
+  :root { --bg: #faf8f8; --fg: #2b2b2b; --muted: #4e4e4e; --accent: #284b63; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #161618; --fg: #ebebec; --muted: #b8b8b8; --accent: #7b97aa; } }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; text-align: center; background: var(--bg); color: var(--fg);
+    font: 15px/1.6 "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace; padding: 24px; }
+  a { color: var(--accent); }
+  p { margin: 6px 0; } .muted { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+  <p id="t">Locking…</p>
+  <p class="muted" id="d"></p>
+  <p><a href="/unlock.html?next=">Open again</a></p>
+</main>
+<script>
+(async () => {
+  try {
+    await new Promise((res, rej) => {
+      const r = indexedDB.open("garden-vault", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("k");
+      r.onerror = () => rej(r.error);
+      r.onsuccess = () => { const db = r.result, t = db.transaction("k", "readwrite"); t.objectStore("k").clear();
+        t.oncomplete = () => { db.close(); res(); }; t.onerror = () => { db.close(); rej(t.error); }; };
+    });
+    (await navigator.serviceWorker?.getRegistration("/"))?.active?.postMessage("keys-changed");
+    document.getElementById("t").textContent = "🔒 This device is locked.";
+    document.getElementById("d").textContent = "The garden will ask for the password again here.";
+  } catch {
+    document.getElementById("t").textContent = "It couldn't lock. Close the browser and try again.";
+  }
+})();
+</script>
+</body>
+</html>
