@@ -19,7 +19,7 @@
 <main>
   <p id="t">Locking…</p>
   <p class="muted" id="d"></p>
-  <p><a href="/unlock.html?next=">Open again</a></p>
+  <p><a href="/digital-garden/unlock.html?next=">Open again</a></p>
 </main>
 <script>
 (async () => {
@@ -31,7 +31,7 @@
       r.onsuccess = () => { const db = r.result, t = db.transaction("k", "readwrite"); t.objectStore("k").clear();
         t.oncomplete = () => { db.close(); res(); }; t.onerror = () => { db.close(); rej(t.error); }; };
     });
-    (await navigator.serviceWorker?.getRegistration("/"))?.active?.postMessage("keys-changed");
+    (await navigator.serviceWorker?.getRegistration("/digital-garden/"))?.active?.postMessage("keys-changed");
     document.getElementById("t").textContent = "🔒 This device is locked.";
     document.getElementById("d").textContent = "The garden will ask for the password again here.";
   } catch {

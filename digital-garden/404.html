@@ -60,8 +60,10 @@
 (async () => {
   const $ = s => document.querySelector(s), f = $("#f"), msg = $("#msg");
   const q = new URLSearchParams(location.search);
-  // the garden is at the top of the address (where sw.js, index.html, 404.html and unlock.html live)
-  const scope = new URL("/", location.origin);
+  // the garden lives in /digital-garden/ (where sw.js, index.html, vault.json and unlock.html are);
+  // the top of the address is the homepage, whose 404.html sends missing garden addresses here with ?next=
+  const BASE = "/digital-garden/";
+  const scope = new URL(BASE, location.origin);
   // where to go once unlocked: the address that was asked for (this page is also GitHub's 404 page), never off this site
   let next = q.get("next");
   if (next == null) {
@@ -76,7 +78,7 @@
 
   const idb = () => new Promise((res, rej) => { const r = indexedDB.open("garden-vault", 1); r.onupgradeneeded = () => r.result.createObjectStore("k"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   const tx = async (mode, fn) => { const db = await idb(); return new Promise((res, rej) => { const t = db.transaction("k", mode), r = fn(t.objectStore("k")); t.oncomplete = () => { db.close(); res(r?.result); }; t.onerror = () => { db.close(); rej(t.error); }; }); };
-  const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" });
+  const reg = await navigator.serviceWorker.register(BASE + "sw.js", { scope: BASE, updateViaCache: "none" });
   try { await reg.update(); } catch {}
   const nw = reg.installing || reg.waiting;
   if (nw) await new Promise(res => { const t = setTimeout(res, 5000); nw.addEventListener("statechange", () => { if (nw.state === "activated" || nw.state === "redundant") { clearTimeout(t); res(); } }); });
@@ -106,7 +108,7 @@
     e.preventDefault();
     const go = $("#go"); go.disabled = true; msg.textContent = ""; go.textContent = "Opening…";
     try {
-      const v = await (await fetch("/vault.json", { cache: "no-cache" })).json();
+      const v = await (await fetch(BASE + "vault.json",{ cache: "no-cache" })).json();
       const S = crypto.subtle;
       const base = await S.importKey("raw", new TextEncoder().encode($("#pw").value.normalize("NFC")), "PBKDF2", false, ["deriveKey"]);
       const kek = await S.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: unb64(v.salt), iterations: v.iter }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
