@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -7,12 +7,14 @@
 <meta name="referrer" content="no-referrer">
 <title>…</title>
 <script>
-// GitHub Pages only uses the 404.html at the top of the site.
-// - A missing address inside the garden (/digital-garden/...) goes to the garden's password page, which then opens it.
-// - Any other address is an old garden link (before 02-12-2026 the garden was at the top): it moves to /digital-garden/.
+// GitHub Pages only uses the 404.html at the top of the site (it comes from claude\escritorio\shell\root).
+// - /app/…: the Escritorio before its worker is installed (or locked) → the password page, which then opens it.
+// - /digital-garden/…: a garden address → the garden's password page, which then opens it.
+// - anything else: an old garden link (before 02-12-2026 the garden was at the top) → the same address in /digital-garden/.
 (() => {
-  const G = "/digital-garden/", p = location.pathname;
-  if (p.startsWith(G)) location.replace(G + "unlock.html?next=" + encodeURIComponent(p.slice(G.length) + location.search + location.hash));
+  const G = "/digital-garden/", A = "/app/", p = location.pathname;
+  if (p.startsWith(A)) location.replace("/?next=" + encodeURIComponent(p.slice(A.length) + location.search) + location.hash);
+  else if (p.startsWith(G)) location.replace(G + "unlock.html?next=" + encodeURIComponent(p.slice(G.length) + location.search + location.hash));
   else location.replace(G.slice(0, -1) + p + location.search + location.hash);
 })();
 </script>
