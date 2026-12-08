@@ -17,6 +17,17 @@ self.addEventListener("message", e => {
   if (e.data?.q === "check") { KEYS = null; e.waitUntil(getKeys().then(k => e.ports[0]?.postMessage(!!k), () => e.ports[0]?.postMessage(false))); }
 });
 
+// al pulsar una notificación del temporizador: vuelve a la pestaña del Escritorio (o la abre). La fija se queda; el aviso de «¡Tiempo!» se cierra.
+self.addEventListener("notificationclick", e => {
+  if (e.notification.tag !== "esc-timer") e.notification.close();
+  e.waitUntil((async () => {
+    const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const c = all.find(w => new URL(w.url).pathname.startsWith(SCOPE));
+    if (c) return c.focus();
+    return self.clients.openWindow(SCOPE);
+  })());
+});
+
 function idb() {
   return new Promise((res, rej) => { const r = indexedDB.open("esc-vault", 1); r.onupgradeneeded = () => r.result.createObjectStore("k"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 }
