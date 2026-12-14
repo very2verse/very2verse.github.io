@@ -54,20 +54,57 @@ async function nameOf(k, rel) {
   const h = new Uint8Array(await crypto.subtle.sign("HMAC", k.mac, new TextEncoder().encode("esc:" + rel)));
   return [...h].map(b => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
 }
-// network first (so a new version shows at once), the kept copy when there is no connection
+// network first (so a new version shows at once), the kept copy when there is no connection.
+// 14-12-2026: with a network that answers very slowly (bad wifi, metro), after NET_WAIT the kept copy is used, and the
+// network answer, when it comes, still updates the copy for the next time.
+// Once one file was that slow, for the next 30 s the rest come straight from the copy (else every round of files waits again).
+const NET_WAIT = 3500;
+let SLOW_UNTIL = 0;
 async function netOrCache(url, req) {
   const c = await caches.open(CACHE);
+  const t0 = Date.now();
+  const net = fetch(url, { cache: "no-cache" }).then(r => { if (r.ok) c.put(url, r.clone()); if (Date.now() - t0 < NET_WAIT) SLOW_UNTIL = 0; return r; });
+  net.catch(() => {});
+  if (Date.now() < SLOW_UNTIL) { const kept = await c.match(url); if (kept) return kept; }
   try {
-    const r = await fetch(url, { cache: "no-cache" });
-    if (r.ok) { c.put(url, r.clone()); return r; }
-    if (r.status === 404) return r;
-  } catch {}
-  return (await c.match(url)) || new Response("offline", { status: 504 });
+    const r = await Promise.race([net, new Promise((_, rej) => setTimeout(() => rej(new Error("slow")), NET_WAIT))]);
+    if (r.ok || r.status === 404) return r;
+  } catch { SLOW_UNTIL = Date.now() + 30e3; }
+  const kept = await c.match(url);
+  if (kept) return kept;
+  try { return await net; } catch { return new Response("offline", { status: 504 }); }
+}
+// letters (Google Fonts) and the icons of her other pages (/idiomas, /schritt): the kept copy at once, updated behind
+const EXTRA = "esc-extra-v1";
+async function keptThenNet(e) {
+  const c = await caches.open(EXTRA), kept = await c.match(e.request);
+  const net = fetch(e.request).then(r => { if (r.ok || r.type === "opaque") c.put(e.request, r.clone()); return r; });
+  if (kept) { e.waitUntil(net.catch(() => {})); return kept; }
+  try { return await net; } catch { return new Response("", { status: 504 }); }
+}
+// the Google Fonts sheet is read (CORS) and its latin letters kept at once, so the clock faces have them offline
+// even if they were never shown with a connection
+async function fontSheet(e) {
+  const c = await caches.open(EXTRA), url = e.request.url, kept = await c.match(url);
+  const net = fetch(url, { mode: "cors", credentials: "omit" }).then(async r => {
+    if (!r.ok) return r;
+    await c.put(url, r.clone());
+    const css = await r.clone().text();
+    const files = [...css.matchAll(/\/\* latin \*\/[^}]*?url\((https:\/\/fonts\.gstatic\.com\/[^)]+)\)/g)].map(m => m[1]);
+    e.waitUntil(Promise.all(files.map(async u => { if (await c.match(u)) return; try { const f = await fetch(u, { mode: "cors", credentials: "omit" }); if (f.ok) await c.put(u, f); } catch {} })));
+    return r;
+  });
+  if (kept) { e.waitUntil(net.catch(() => {})); return kept; }
+  try { return await net; } catch { return new Response("", { status: 504 }); }
 }
 
 self.addEventListener("fetch", e => {
   const req = e.request, u = new URL(req.url);
-  if (req.method !== "GET" || u.origin !== location.origin || !u.pathname.startsWith(SCOPE)) return;
+  if (req.method !== "GET") return;
+  if (u.hostname === "fonts.googleapis.com") return e.respondWith(fontSheet(e));
+  if (u.hostname === "fonts.gstatic.com") return e.respondWith(keptThenNet(e));
+  if (u.origin === location.origin && !u.pathname.startsWith(SCOPE) && /\.(png|svg|ico|webp)$/i.test(u.pathname)) return e.respondWith(keptThenNet(e));
+  if (u.origin !== location.origin || !u.pathname.startsWith(SCOPE)) return;
   let rel = decodeURIComponent(u.pathname.slice(SCOPE.length));
   if (rel.startsWith("e/")) return;
   if (PUBLIC.has(rel)) { if (rel !== "sw.js" && rel !== "vault.json") e.respondWith(netOrCache(u.href, req)); return; }
