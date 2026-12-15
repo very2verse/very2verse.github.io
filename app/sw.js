@@ -22,9 +22,9 @@ self.addEventListener("notificationclick", e => {
   if (e.notification.tag !== "esc-timer") e.notification.close();
   e.waitUntil((async () => {
     const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    const c = all.find(w => new URL(w.url).pathname.startsWith(SCOPE));
-    if (c) return c.focus();
-    return self.clients.openWindow(SCOPE);
+    const c = all.find(w => new URL(w.url).pathname.startsWith(SCOPE)), open = e.notification.data?.open; // el aviso de tareas (15-12-2026) abre «hoy»
+    if (c) { if (open) c.postMessage({ open }); return c.focus(); }
+    return self.clients.openWindow(SCOPE + (open ? "?open=" + encodeURIComponent(open) : ""));
   })());
 });
 
