@@ -1,0 +1,27 @@
+# Headlines for a private reader app (see .github/news/fetch.mjs). Everything it reads and writes is encrypted with NEWS_KEY.
+name: news
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: news
+  cancel-in-progress: false
+jobs:
+  headlines:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/news
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node .github/news/fetch.mjs
+        env:
+          NEWS_KEY: ${{ secrets.NEWS_KEY }}
+          GH_TOKEN: ${{ github.token }}
