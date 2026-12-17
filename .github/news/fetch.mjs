@@ -73,6 +73,24 @@ async function getFeed(u, rs) {
   return parse(s, rs);
 }
 
+// "daily:<url with {date}>": a site without RSS that publishes one page a day listing its articles in JSON-LD (ItemList);
+// the last 7 days (Korean date) are read. Used for easy-Korean lessons.
+async function getDaily(tpl) {
+  const out = [];
+  for (let back = 0; back < 7 && out.length < 25; back++) {
+    const day = new Date(Date.now() - back * 864e5).toLocaleDateString("en-CA", { timeZone: "Asia/Seoul" });
+    const u = tpl.replace("{date}", day); if (!okUrl(u)) break;
+    let html; try { const r = await fetch(u, { headers: { "User-Agent": UA }, redirect: "follow", signal: AbortSignal.timeout(25000) }); if (!r.ok) continue; html = await r.text(); } catch { continue; }
+    for (const m of html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) {
+      let j; try { j = JSON.parse(m[1]); } catch { continue; }
+      const list = j?.mainEntity?.["@type"] === "ItemList" ? j.mainEntity.itemListElement : j?.["@type"] === "ItemList" ? j.itemListElement : null;
+      if (Array.isArray(list)) list.forEach((it, r) => { const link = okUrl(it?.url || it?.item); if (it?.name && link) out.push({ t: String(it.name).slice(0, 300), u: link, d: Date.parse(day + "T09:00:00+09:00"), i: "", x: "", r }); });
+    }
+  }
+  if (!out.length) throw new Error("no daily list");
+  return out;
+}
+
 // ---- run
 const cfgRaw = await readFile("news-cfg", "c.bin");
 if (!cfgRaw) { console.log("no feed list yet"); process.exit(0); }
@@ -81,7 +99,7 @@ let prev = { items: [] }; try { const p = await readFile("news", "n.bin"); if (p
 
 const now = Date.now(), feeds = (cfg.feeds || []).filter(f => f && f.id && Array.isArray(f.u) && f.u.length), status = {}, fresh = [];
 let i = 0; const worker = async () => { while (i < feeds.length) { const f = feeds[i++];
-  for (const u of f.u) { try { const its = await getFeed(u, f.id.startsWith("rs:")); its.forEach(it => fresh.push({ f: f.id, ...it })); status[f.id] = { ok: (status[f.id]?.ok || 0) + its.length, at: now }; }
+  for (const u of f.u) { try { const its = u.startsWith("daily:") ? await getDaily(u.slice(6)) : await getFeed(u, f.id.startsWith("rs:")); its.forEach(it => fresh.push({ f: f.id, ...it })); status[f.id] = { ok: (status[f.id]?.ok || 0) + its.length, at: now }; }
     catch (e) { status[f.id] = { ...(status[f.id] || {}), err: String(e.message || e).slice(0, 60), at: now }; } } } };
 await Promise.all(Array.from({ length: 6 }, worker));
 
@@ -90,8 +108,10 @@ const byUrl = new Map(); for (const it of prev.items || []) if (it?.u) byUrl.set
 const seenNow = new Set();
 for (const it of fresh) { const o = byUrl.get(it.u); seenNow.add(it.u); byUrl.set(it.u, { ...it, s: o?.s || now, d: it.d || o?.d || now }); }
 for (const [u, it] of byUrl) if (!seenNow.has(u) && feeds.some(f => f.id === it.f) && status[it.f]?.ok) it.r = 99; // ya no está en su portada
+// how long each source is kept: magazines 60 days; a source with «keep» (days, e.g. easy-Korean lessons, one a day) that long; the rest 3 days
 const isRs = it => String(it.f).startsWith("rs:"), newest = (a, b) => (b.d || b.s) - (a.d || a.s);
-const live = [...byUrl.values()].filter(it => now - (it.d || it.s) < (isRs(it) ? KEEP_RS : KEEP_MS) && feeds.some(f => f.id === it.f));
+const keepOf = it => { const f = feeds.find(x => x.id === it.f), k = Number(f?.keep); return isRs(it) ? KEEP_RS : k > 0 ? Math.min(k, 60) * 864e5 : KEEP_MS; };
+const live = [...byUrl.values()].filter(it => now - (it.d || it.s) < keepOf(it) && feeds.some(f => f.id === it.f));
 const items = [...live.filter(it => !isRs(it)).sort(newest).slice(0, MAX_ITEMS), ...live.filter(isRs).sort(newest).slice(0, MAX_RS)];
 const out = { v: 1, at: now, status, items };
 await writeFile("news", "n.bin", await seal(zlib.gzipSync(Buffer.from(JSON.stringify(out)))));
