@@ -7,7 +7,8 @@ import zlib from "node:zlib";
 
 const API = process.env.GITHUB_API_URL || "https://api.github.com", REPO = process.env.GITHUB_REPOSITORY, TOKEN = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
 const KEY_B64 = process.env.NEWS_KEY || "";
-const KEEP_MS = 3 * 864e5, PER_FEED = 60, MAX_ITEMS = 3000, UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
+// feeds whose id starts with "rs:" are magazines for Research: they publish less, so they are kept longer and counted apart
+const KEEP_MS = 3 * 864e5, PER_FEED = 60, MAX_ITEMS = 3000, KEEP_RS = 60 * 864e5, PER_RS = 25, MAX_RS = 1500, UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36";
 const S = globalThis.crypto.subtle;
 if (!REPO || !TOKEN) { console.log("no repository or token"); process.exit(1); }
 if (!KEY_B64) { console.log("NEWS_KEY secret is missing: nothing to do"); process.exit(0); }
@@ -55,21 +56,21 @@ function linkOf(x) {
   const l = text(tag(x, ["link"])); if (okUrl(l)) return okUrl(l);
   const g = text(tag(x, ["guid", "id"])); return okUrl(g);
 }
-function parse(xml) {
+function parse(xml, rs) {
   const parts = xml.split(/<item\b[^>]*>|<entry\b[^>]*>/i).slice(1).map(p => p.split(/<\/item>|<\/entry>/i)[0]);
-  return parts.slice(0, PER_FEED).map((x, r) => {
+  return parts.slice(0, rs ? PER_RS : PER_FEED).map((x, r) => {
     const t = text(tag(x, ["title"])), u = linkOf(x), when = Date.parse(text(tag(x, ["pubDate", "dc:date", "published", "updated", "a10:updated"]))) || 0;
-    const d = text(tag(x, ["description", "summary", "content:encoded", "content"])).slice(0, 260);
+    const d = text(tag(x, ["description", "summary", "content:encoded", "content"])).slice(0, rs ? 420 : 260);
     return t && u ? { t: t.slice(0, 300), u, d: when, i: imageOf(x), x: d, r } : null;
   }).filter(Boolean);
 }
-async function getFeed(u) {
+async function getFeed(u, rs) {
   const r = await fetch(u, { headers: { "User-Agent": UA, Accept: "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.5" }, redirect: "follow", signal: AbortSignal.timeout(25000) });
   if (!r.ok) throw new Error("HTTP " + r.status);
   const buf = Buffer.from(await r.arrayBuffer()), head = buf.subarray(0, 200).toString("latin1");
   const enc = (head.match(/encoding=["']([\w-]+)/i) || [])[1] || (r.headers.get("content-type") || "").match(/charset=([\w-]+)/i)?.[1] || "utf-8";
   let s; try { s = new TextDecoder(enc.toLowerCase()).decode(buf); } catch { s = buf.toString("utf8"); }
-  return parse(s);
+  return parse(s, rs);
 }
 
 // ---- run
@@ -80,7 +81,7 @@ let prev = { items: [] }; try { const p = await readFile("news", "n.bin"); if (p
 
 const now = Date.now(), feeds = (cfg.feeds || []).filter(f => f && f.id && Array.isArray(f.u) && f.u.length), status = {}, fresh = [];
 let i = 0; const worker = async () => { while (i < feeds.length) { const f = feeds[i++];
-  for (const u of f.u) { try { const its = await getFeed(u); its.forEach(it => fresh.push({ f: f.id, ...it })); status[f.id] = { ok: (status[f.id]?.ok || 0) + its.length, at: now }; }
+  for (const u of f.u) { try { const its = await getFeed(u, f.id.startsWith("rs:")); its.forEach(it => fresh.push({ f: f.id, ...it })); status[f.id] = { ok: (status[f.id]?.ok || 0) + its.length, at: now }; }
     catch (e) { status[f.id] = { ...(status[f.id] || {}), err: String(e.message || e).slice(0, 60), at: now }; } } } };
 await Promise.all(Array.from({ length: 6 }, worker));
 
@@ -89,9 +90,11 @@ const byUrl = new Map(); for (const it of prev.items || []) if (it?.u) byUrl.set
 const seenNow = new Set();
 for (const it of fresh) { const o = byUrl.get(it.u); seenNow.add(it.u); byUrl.set(it.u, { ...it, s: o?.s || now, d: it.d || o?.d || now }); }
 for (const [u, it] of byUrl) if (!seenNow.has(u) && feeds.some(f => f.id === it.f) && status[it.f]?.ok) it.r = 99; // ya no está en su portada
-const items = [...byUrl.values()].filter(it => now - (it.d || it.s) < KEEP_MS && feeds.some(f => f.id === it.f))
-  .sort((a, b) => (b.d || b.s) - (a.d || a.s)).slice(0, MAX_ITEMS);
+const isRs = it => String(it.f).startsWith("rs:"), newest = (a, b) => (b.d || b.s) - (a.d || a.s);
+const live = [...byUrl.values()].filter(it => now - (it.d || it.s) < (isRs(it) ? KEEP_RS : KEEP_MS) && feeds.some(f => f.id === it.f));
+const items = [...live.filter(it => !isRs(it)).sort(newest).slice(0, MAX_ITEMS), ...live.filter(isRs).sort(newest).slice(0, MAX_RS)];
 const out = { v: 1, at: now, status, items };
 await writeFile("news", "n.bin", await seal(zlib.gzipSync(Buffer.from(JSON.stringify(out)))));
 const ok = Object.values(status).filter(s => s.ok).length;
-console.log(`feeds: ${ok} ok, ${feeds.length - ok} failed · headlines: ${items.length} (${fresh.length} read now)`);
+const nRs = items.filter(isRs).length;
+console.log(`feeds: ${ok} ok, ${feeds.length - ok} failed · headlines: ${items.length - nRs} · magazines: ${nRs} (${fresh.length} read now)`);
