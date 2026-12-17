@@ -56,21 +56,23 @@ function linkOf(x) {
   const l = text(tag(x, ["link"])); if (okUrl(l)) return okUrl(l);
   const g = text(tag(x, ["guid", "id"])); return okUrl(g);
 }
-function parse(xml, rs) {
+function parse(xml, rs, tags) {
   const parts = xml.split(/<item\b[^>]*>|<entry\b[^>]*>/i).slice(1).map(p => p.split(/<\/item>|<\/entry>/i)[0]);
   return parts.slice(0, rs ? PER_RS : PER_FEED).map((x, r) => {
     const t = text(tag(x, ["title"])), u = linkOf(x), when = Date.parse(text(tag(x, ["pubDate", "dc:date", "published", "updated", "a10:updated"]))) || 0;
     const d = text(tag(x, ["description", "summary", "content:encoded", "content"])).slice(0, rs ? 420 : 260);
-    return t && u ? { t: t.slice(0, 300), u, d: when, i: imageOf(x), x: d, r } : null;
+    // «tags»: the source's own categories (an ELE site puts level and skill there), at most 8
+    const k = tags ? [...new Set([...x.matchAll(/<category\b[^>]*>([\s\S]*?)<\/category>/gi)].map(m => text(m[1]).slice(0, 40)).filter(Boolean))].slice(0, 8) : null;
+    return t && u ? { t: t.slice(0, 300), u, d: when, i: imageOf(x), x: d, r, ...(k?.length ? { k } : {}) } : null;
   }).filter(Boolean);
 }
-async function getFeed(u, rs) {
+async function getFeed(u, rs, tags) {
   const r = await fetch(u, { headers: { "User-Agent": UA, Accept: "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.9, */*;q=0.5" }, redirect: "follow", signal: AbortSignal.timeout(25000) });
   if (!r.ok) throw new Error("HTTP " + r.status);
   const buf = Buffer.from(await r.arrayBuffer()), head = buf.subarray(0, 200).toString("latin1");
   const enc = (head.match(/encoding=["']([\w-]+)/i) || [])[1] || (r.headers.get("content-type") || "").match(/charset=([\w-]+)/i)?.[1] || "utf-8";
   let s; try { s = new TextDecoder(enc.toLowerCase()).decode(buf); } catch { s = buf.toString("utf8"); }
-  return parse(s, rs);
+  return parse(s, rs, tags);
 }
 
 // "daily:<url with {date}>": a site without RSS that publishes one page a day listing its articles in JSON-LD (ItemList);
@@ -99,7 +101,7 @@ let prev = { items: [] }; try { const p = await readFile("news", "n.bin"); if (p
 
 const now = Date.now(), feeds = (cfg.feeds || []).filter(f => f && f.id && Array.isArray(f.u) && f.u.length), status = {}, fresh = [];
 let i = 0; const worker = async () => { while (i < feeds.length) { const f = feeds[i++];
-  for (const u of f.u) { try { const its = u.startsWith("daily:") ? await getDaily(u.slice(6)) : await getFeed(u, f.id.startsWith("rs:")); its.forEach(it => fresh.push({ f: f.id, ...it })); status[f.id] = { ok: (status[f.id]?.ok || 0) + its.length, at: now }; }
+  for (const u of f.u) { try { const its = u.startsWith("daily:") ? await getDaily(u.slice(6)) : await getFeed(u, f.id.startsWith("rs:"), !!f.tags); its.forEach(it => fresh.push({ f: f.id, ...it })); status[f.id] = { ok: (status[f.id]?.ok || 0) + its.length, at: now }; }
     catch (e) { status[f.id] = { ...(status[f.id] || {}), err: String(e.message || e).slice(0, 60), at: now }; } } } };
 await Promise.all(Array.from({ length: 6 }, worker));
 
@@ -112,7 +114,10 @@ for (const [u, it] of byUrl) if (!seenNow.has(u) && feeds.some(f => f.id === it.
 const isRs = it => String(it.f).startsWith("rs:"), newest = (a, b) => (b.d || b.s) - (a.d || a.s);
 const keepOf = it => { const f = feeds.find(x => x.id === it.f), k = Number(f?.keep); return isRs(it) ? KEEP_RS : k > 0 ? Math.min(k, 60) * 864e5 : KEEP_MS; };
 const live = [...byUrl.values()].filter(it => now - (it.d || it.s) < keepOf(it) && feeds.some(f => f.id === it.f));
-const items = [...live.filter(it => !isRs(it)).sort(newest).slice(0, MAX_ITEMS), ...live.filter(isRs).sort(newest).slice(0, MAX_RS)];
+// a source with «last» (n) always keeps its n newest, however old (ELE sites that publish rarely)
+const pinned = feeds.filter(f => Number(f.last) > 0).flatMap(f => [...byUrl.values()].filter(it => it.f === f.id).sort(newest).slice(0, Math.min(Number(f.last), 50)));
+const liveRs = live.filter(isRs).sort(newest).slice(0, MAX_RS), inRs = new Set(liveRs.map(it => it.u));
+const items = [...live.filter(it => !isRs(it)).sort(newest).slice(0, MAX_ITEMS), ...liveRs, ...pinned.filter(it => !inRs.has(it.u) && inRs.add(it.u))];
 const out = { v: 1, at: now, status, items };
 await writeFile("news", "n.bin", await seal(zlib.gzipSync(Buffer.from(JSON.stringify(out)))));
 const ok = Object.values(status).filter(s => s.ok).length;
