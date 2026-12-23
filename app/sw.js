@@ -114,7 +114,7 @@ self.addEventListener("fetch", e => {
 
 async function serve(rel, req, u) {
   const k = await getKeys();
-  const toLogin = bad => Response.redirect("/?next=" + encodeURIComponent(rel === "index.html" ? "" : rel) + (bad ? "&bad=1" : ""), 302);
+  const toLogin = bad => Response.redirect("/?next=" + encodeURIComponent((rel === "index.html" ? "" : rel) + u.search) + (bad ? "&bad=1" : ""), 302);
   if (!k) return req.mode === "navigate" ? toLogin() : new Response("locked", { status: 403 });
   const r = await netOrCache(new URL(SCOPE + "e/" + await nameOf(k, rel) + ".bin", location.origin).href, req);
   if (!r.ok) return new Response("not found", { status: 404 });
