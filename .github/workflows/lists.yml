@@ -24,7 +24,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: node .github/lists/lists.mjs --try PLIivdWyY5sqJxnwJhe3etaK7utrBiPBQ2 PLOU2XLYxmsIKC8eODk_RNCWv3fBcLvMMy
       - run: node .github/lists/lists.mjs
         env:
           NEWS_KEY: ${{ secrets.NEWS_KEY }}
