@@ -1,0 +1,31 @@
+# Keeps a few playlists up to date for a private app (see .github/lists/lists.mjs). Everything it reads and writes is encrypted with NEWS_KEY.
+name: lists
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/lists/**", ".github/workflows/lists.yml"]
+permissions:
+  contents: write
+concurrency:
+  group: lists
+  cancel-in-progress: false
+jobs:
+  playlists:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/lists
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node .github/lists/lists.mjs --try PLIivdWyY5sqJxnwJhe3etaK7utrBiPBQ2 PLOU2XLYxmsIKC8eODk_RNCWv3fBcLvMMy
+      - run: node .github/lists/lists.mjs
+        env:
+          NEWS_KEY: ${{ secrets.NEWS_KEY }}
+          GH_TOKEN: ${{ github.token }}
