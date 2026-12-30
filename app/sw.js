@@ -98,8 +98,20 @@ async function fontSheet(e) {
   try { return await net; } catch { return new Response("", { status: 504 }); }
 }
 
+// Compartir desde el móvil (30-12-2026): Android manda aquí el enlace con POST. Se contesta en el propio dispositivo (no llega a GitHub):
+// se deja apuntado en «esc-vault» → «share» y se abre Inspiración, que lo recoge (inspiracion.js). Si está bloqueado, espera a la contraseña.
+async function takeShare(req) {
+  const from = req.referrer; // una web cualquiera no puede colar enlaces con un formulario
+  if (!/^https?:/.test(from) || new URL(from).origin === location.origin) try {
+    const f = await req.formData(), one = k => String(f.get(k) || "").slice(0, 4000), it = { title: one("title"), text: one("text"), url: one("url"), at: Date.now() };
+    const db = await idb(); await new Promise((res, rej) => { const t = db.transaction("k", "readwrite"), s = t.objectStore("k"), q = s.get("share"); q.onsuccess = () => s.put([...(q.result || []), it].slice(-50), "share"); t.oncomplete = res; t.onerror = () => rej(t.error); }); db.close();
+  } catch {}
+  return Response.redirect(SCOPE + "?open=inspiracion", 303);
+}
+
 self.addEventListener("fetch", e => {
   const req = e.request, u = new URL(req.url);
+  if (req.method === "POST" && u.origin === location.origin && u.pathname === SCOPE + "share") return e.respondWith(takeShare(req));
   if (req.method !== "GET") return;
   if (u.hostname === "fonts.googleapis.com") return e.respondWith(fontSheet(e));
   if (u.hostname === "fonts.gstatic.com") return e.respondWith(keptThenNet(e));

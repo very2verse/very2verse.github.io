@@ -4,6 +4,12 @@
   "start_url": "/app/",
   "scope": "/app/",
   "display": "standalone",
+  "share_target": {
+    "action": "/app/share",
+    "method": "POST",
+    "enctype": "application/x-www-form-urlencoded",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  },
   "background_color": "#3d9cf0",
   "theme_color": "#3d9cf0",
   "icons": [
